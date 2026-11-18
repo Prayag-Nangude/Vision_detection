@@ -120,11 +120,13 @@ class VideoCaptureThread(threading.Thread):
 
 
 class YoloProcessor(threading.Thread):
-    def __init__(self, model_path: str, confidence: float, iou: float) -> None:
+    def __init__(self, model_path: str, confidence: float, iou: float, device: str = "cpu") -> None:
         super().__init__(daemon=True)
         self.model_path = model_path
         self.confidence = confidence
         self.iou = iou
+        # GPU INFERENCE: Device used for model inference ("cuda" or "cpu"), resolved from config.DEVICE.
+        self.device = device
         self.model = self._load_model()
         self.latest_frame: Optional[np.ndarray] = None
         self.latest_timestamp: float = 0.0
@@ -138,14 +140,24 @@ class YoloProcessor(threading.Thread):
         target_path = Path(self.model_path)
         if target_path.exists():
             logging.info("Loading YOLO11 model from %s", target_path)
-            return YOLO(str(target_path))
+            model = YOLO(str(target_path))
+        else:
+            logging.warning("Custom model %s not found, falling back to %s", self.model_path, config.FALLBACK_MODEL)
+            try:
+                model = YOLO(config.FALLBACK_MODEL)
+            except Exception as exc:
+                logging.exception("Failed to load fallback model: %s", exc)
+                raise RuntimeError("No YOLO model available") from exc
 
-        logging.warning("Custom model %s not found, falling back to %s", self.model_path, config.FALLBACK_MODEL)
+        # GPU INFERENCE: Move model weights to the configured device (cuda/cpu) once at load time.
         try:
-            return YOLO(config.FALLBACK_MODEL)
+            model.to(self.device)
+            logging.info("YOLO model moved to device: %s", self.device)
         except Exception as exc:
-            logging.exception("Failed to load fallback model: %s", exc)
-            raise RuntimeError("No YOLO model available") from exc
+            logging.warning("Failed to move model to device %s, staying on CPU: %s", self.device, exc)
+            self.device = "cpu"
+
+        return model
 
     def run(self) -> None:
         logging.info("Starting inference thread")
@@ -170,7 +182,7 @@ class YoloProcessor(threading.Thread):
     def _process_frame(self, frame: np.ndarray) -> None:
         start_time = time.perf_counter()
         try:
-            results = self.model(frame, conf=self.confidence, iou=self.iou)[0]
+            results = self.model(frame, conf=self.confidence, iou=self.iou, verbose=False, device=self.device)[0]
         except Exception as exc:
             logging.exception("YOLO inference failed: %s", exc)
             return
@@ -698,6 +710,7 @@ class DetectionApp:
             model_path=self.config.MODEL_PATH,
             confidence=self.config.CONFIDENCE,
             iou=self.config.IOU_THRESHOLD,
+            device=self.config.DEVICE,
         )
         self.processor.set_source_fetcher(self.capture_thread.get_frame)
         self.floor_position_detector = FloorPositionDetector()
