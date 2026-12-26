@@ -1,8 +1,10 @@
 from pathlib import Path
 
+import torch
+
 # General camera settings
-CAMERA_SOURCE: str = "rtsp://admin:Admin@123@192.168.0.41:554/Streaming/Channels/101"
-# CAMERA_SOURCE: int = 0 
+CAMERA_SOURCE: str = "rtsp://admin:Admin@123@192.168.0.42:554/Streaming/Channels/101"
+# CAMERA_SOURCE: int = 0
 
 # Model settings
 MODEL_PATH: str = "models/best.pt"
@@ -10,6 +12,8 @@ MODEL_PATH: str = "models/best.pt"
 FALLBACK_MODEL: str = "yolo11n-pose.pt"
 CONFIDENCE: float = 0.5
 IOU_THRESHOLD: float = 0.45
+# GPU INFERENCE: Use CUDA automatically when available, otherwise fall back to CPU so the app still runs on machines without a GPU/CUDA torch build.
+DEVICE: str = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Screenshot and recording settings
 SAVE_SCREENSHOTS: bool = True
@@ -45,7 +49,7 @@ CSV_HEADERS: list[str] = ["timestamp", "class_name", "confidence", "x1", "y1", "
 # Web UI settings
 ENABLE_WEB_UI: bool = True
 WEBSERVER_HOST: str = "0.0.0.0"
-WEBSERVER_PORT: int = 8000
+WEBSERVER_PORT: int = 8001
 ENABLE_OPENCV_WINDOW: bool = True
 
 import json
