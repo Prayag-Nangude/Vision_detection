@@ -1029,8 +1029,8 @@ class DetectionApp:
                     <header>
                         <div class="brand">
                             <div>
-                                <h1>YOLO11 Live Detection</h1>
-                                <span>FastAPI web dashboard for DroidCam + YOLO11</span>
+                                <h1>EFKON</h1>
+                                <span>Admin Dashboard</span>
                             </div>
                         </div>
                     </header>
