@@ -120,11 +120,13 @@ class VideoCaptureThread(threading.Thread):
 
 
 class YoloProcessor(threading.Thread):
-    def __init__(self, model_path: str, confidence: float, iou: float) -> None:
+    def __init__(self, model_path: str, confidence: float, iou: float, device: str = "cpu") -> None:
         super().__init__(daemon=True)
         self.model_path = model_path
         self.confidence = confidence
         self.iou = iou
+        # GPU INFERENCE: Device used for model inference ("cuda" or "cpu"), resolved from config.DEVICE.
+        self.device = device
         self.model = self._load_model()
         self.latest_frame: Optional[np.ndarray] = None
         self.latest_timestamp: float = 0.0
@@ -138,14 +140,24 @@ class YoloProcessor(threading.Thread):
         target_path = Path(self.model_path)
         if target_path.exists():
             logging.info("Loading YOLO11 model from %s", target_path)
-            return YOLO(str(target_path))
+            model = YOLO(str(target_path))
+        else:
+            logging.warning("Custom model %s not found, falling back to %s", self.model_path, config.FALLBACK_MODEL)
+            try:
+                model = YOLO(config.FALLBACK_MODEL)
+            except Exception as exc:
+                logging.exception("Failed to load fallback model: %s", exc)
+                raise RuntimeError("No YOLO model available") from exc
 
-        logging.warning("Custom model %s not found, falling back to %s", self.model_path, config.FALLBACK_MODEL)
+        # GPU INFERENCE: Move model weights to the configured device (cuda/cpu) once at load time.
         try:
-            return YOLO(config.FALLBACK_MODEL)
+            model.to(self.device)
+            logging.info("YOLO model moved to device: %s", self.device)
         except Exception as exc:
-            logging.exception("Failed to load fallback model: %s", exc)
-            raise RuntimeError("No YOLO model available") from exc
+            logging.warning("Failed to move model to device %s, staying on CPU: %s", self.device, exc)
+            self.device = "cpu"
+
+        return model
 
     def run(self) -> None:
         logging.info("Starting inference thread")
@@ -170,7 +182,7 @@ class YoloProcessor(threading.Thread):
     def _process_frame(self, frame: np.ndarray) -> None:
         start_time = time.perf_counter()
         try:
-            results = self.model(frame, conf=self.confidence, iou=self.iou)[0]
+            results = self.model(frame, conf=self.confidence, iou=self.iou,  verbose=False, device=self.device)[0]
         except Exception as exc:
             logging.exception("YOLO inference failed: %s", exc)
             return
@@ -698,6 +710,7 @@ class DetectionApp:
             model_path=self.config.MODEL_PATH,
             confidence=self.config.CONFIDENCE,
             iou=self.config.IOU_THRESHOLD,
+            device=self.config.DEVICE,
         )
         self.processor.set_source_fetcher(self.capture_thread.get_frame)
         self.floor_position_detector = FloorPositionDetector()
@@ -819,6 +832,58 @@ class DetectionApp:
                             background: linear-gradient(135deg, #10b981, #059669);
                             box-shadow: 0 4px 12px rgba(16,185,129,0.2);
                         }}
+                        .btn-add-year {{
+                            background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+                            color: #fff;
+                            border: none;
+                            border-radius: 12px;
+                            padding: 8px 16px;
+                            font-size: 0.9rem;
+                            font-weight: 600;
+                            cursor: pointer;
+                            transition: all 0.2s ease;
+                            box-shadow: 0 4px 12px rgba(139,92,246,0.25);
+                            display: flex;
+                            align-items: center;
+                            gap: 6px;
+                        }}
+                        .btn-add-year:hover {{
+                            transform: translateY(-1px) scale(1.03);
+                            box-shadow: 0 6px 18px rgba(139,92,246,0.4);
+                        }}
+                        .btn-add-year:active {{
+                            transform: translateY(0) scale(0.98);
+                        }}
+                        .btn-add-icon {{
+                            font-size: 1.05rem;
+                            font-weight: 800;
+                            line-height: 1;
+                        }}
+                        .btn-delete-year {{
+                            background: rgba(248, 113, 113, 0.12);
+                            border: 1px solid rgba(248, 113, 113, 0.3);
+                            color: #fca5a5;
+                            border-radius: 8px;
+                            width: 28px;
+                            height: 28px;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            cursor: pointer;
+                            font-size: 0.85rem;
+                            transition: all 0.2s ease;
+                            flex-shrink: 0;
+                        }}
+                        .btn-delete-year:hover {{
+                            background: rgba(248, 113, 113, 0.9);
+                            border-color: rgba(248, 113, 113, 0.9);
+                            color: #fff;
+                            transform: scale(1.08);
+                            box-shadow: 0 4px 10px rgba(248,113,113,0.35);
+                        }}
+                        .btn-delete-year:active {{
+                            transform: scale(0.95);
+                        }}
                         .editor-row {{
                             background: rgba(30, 41, 59, 0.4);
                             border: 1px solid rgba(148, 163, 184, 0.08);
@@ -869,6 +934,94 @@ class DetectionApp:
                         }}
                         .editor-slider-group input {{
                             flex: 1;
+                        }}
+                        .editor-row-title {{
+                            display: flex;
+                            align-items: center;
+                            gap: 8px;
+                        }}
+                        .year-number-input {{
+                            width: 84px;
+                            background: #020617;
+                            border: 1px solid rgba(148, 163, 184, 0.2);
+                            border-radius: 8px;
+                            padding: 4px 8px;
+                            color: #fff;
+                            font-size: 0.95rem;
+                            font-weight: 700;
+                            transition: border-color 0.3s ease;
+                        }}
+                        .year-number-input:focus {{
+                            outline: none;
+                            border-color: #3b82f6;
+                        }}
+                        .confirm-overlay {{
+                            position: fixed;
+                            inset: 0;
+                            background: rgba(2, 6, 23, 0.72);
+                            backdrop-filter: blur(4px);
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            z-index: 1000;
+                        }}
+                        .confirm-modal {{
+                            background: rgba(15, 23, 42, 0.98);
+                            border: 1px solid rgba(148, 163, 184, 0.15);
+                            border-radius: 20px;
+                            padding: 28px 30px;
+                            width: min(360px, calc(100% - 40px));
+                            box-shadow: 0 30px 70px rgba(0,0,0,0.5);
+                            text-align: center;
+                            animation: confirmPop 0.18s ease-out;
+                        }}
+                        @keyframes confirmPop {{
+                            from {{ transform: scale(0.92); opacity: 0; }}
+                            to {{ transform: scale(1); opacity: 1; }}
+                        }}
+                        .confirm-modal-icon {{
+                            font-size: 2rem;
+                            margin-bottom: 10px;
+                        }}
+                        .confirm-modal-title {{
+                            margin: 0 0 8px;
+                            font-size: 1.1rem;
+                            color: #fff;
+                        }}
+                        .confirm-modal-text {{
+                            margin: 0 0 20px;
+                            font-size: 0.88rem;
+                            color: #94a3b8;
+                        }}
+                        .confirm-modal-actions {{
+                            display: flex;
+                            gap: 10px;
+                        }}
+                        .btn-confirm-cancel, .btn-confirm-delete {{
+                            flex: 1;
+                            border: none;
+                            border-radius: 12px;
+                            padding: 10px 14px;
+                            font-size: 0.9rem;
+                            font-weight: 600;
+                            cursor: pointer;
+                            transition: all 0.2s ease;
+                        }}
+                        .btn-confirm-cancel {{
+                            background: rgba(148, 163, 184, 0.12);
+                            color: #cbd5e1;
+                        }}
+                        .btn-confirm-cancel:hover {{
+                            background: rgba(148, 163, 184, 0.22);
+                        }}
+                        .btn-confirm-delete {{
+                            background: linear-gradient(135deg, #f87171, #dc2626);
+                            color: #fff;
+                            box-shadow: 0 4px 12px rgba(248,113,113,0.3);
+                        }}
+                        .btn-confirm-delete:hover {{
+                            transform: translateY(-1px);
+                            box-shadow: 0 6px 16px rgba(248,113,113,0.45);
                         }}
                     </style>
                 </head>
@@ -936,7 +1089,12 @@ class DetectionApp:
                                 <section id="editor-card" class="card" style="display: none; margin-top: 24px;">
                                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
                                         <h2 style="margin: 0;">Positions Editor</h2>
-                                        <span id="save-status" style="font-size: 0.85rem; color: #10b981; opacity: 0; transition: opacity 0.5s;">Saved!</span>
+                                        <div style="display: flex; align-items: center; gap: 12px;">
+                                            <button id="add-year-btn" class="btn-add-year" onclick="addYear()">
+                                                <span class="btn-add-icon">+</span> Add Year
+                                            </button>
+                                            <span id="save-status" style="font-size: 0.85rem; color: #10b981; opacity: 0; transition: opacity 0.5s;">Saved!</span>
+                                        </div>
                                     </div>
                                     <div id="editor-list" style="display: grid; gap: 16px;"></div>
                                     <div style="margin-top: 20px; display: flex; gap: 12px;">
@@ -949,6 +1107,17 @@ class DetectionApp:
                             <p>Use the keyboard controls in the application window if enabled: Q = Quit, S = Screenshot, R = Reconnect.</p>
                         </div>
                     </main>
+                    <div id="delete-confirm-overlay" class="confirm-overlay" style="display: none;">
+                        <div class="confirm-modal">
+                            <div class="confirm-modal-icon">🗑️</div>
+                            <h3 class="confirm-modal-title">Delete Year <span id="confirm-year-number"></span>?</h3>
+                            <p class="confirm-modal-text">This removes the floor circle and its saved position. This can't be undone.</p>
+                            <div class="confirm-modal-actions">
+                                <button class="btn-confirm-cancel" onclick="cancelDeleteYear()">Cancel</button>
+                                <button class="btn-confirm-delete" onclick="confirmDeleteYear()">Delete</button>
+                            </div>
+                        </div>
+                    </div>
                     <script>
                         let editMode = false;
                         let positions = [];
@@ -956,6 +1125,7 @@ class DetectionApp:
                         let selectedIndex = -1; // -2 for gesture zone, -3 for gesture zone resize handle
                         let isDragging = false;
                         let dragOffset = {{ x: 0, y: 0 }};
+                        let pendingDeleteIndex = -1;
 
                         async function updateStatus() {{
                             try {{
@@ -1224,7 +1394,11 @@ class DetectionApp:
 
                                 row.innerHTML = `
                                     <div class="editor-row-header">
-                                        <span>Year ${{pos.number}}</span>
+                                        <div class="editor-row-title" onclick="event.stopPropagation()">
+                                            <span>Year</span>
+                                            <input type="number" class="year-number-input" value="${{pos.number}}" onchange="updateYearNumber(${{idx}}, this.value)">
+                                        </div>
+                                        <button class="btn-delete-year" onclick="event.stopPropagation(); deleteYear(${{idx}})" title="Delete this year circle">✕</button>
                                     </div>
                                     <div class="editor-inputs" onclick="event.stopPropagation()">
                                         <div class="editor-input-group">
@@ -1275,6 +1449,23 @@ class DetectionApp:
                             saveToServer();
                         }}
 
+                        function updateYearNumber(idx, val) {{
+                            const newNumber = parseInt(val);
+                            const inputEl = document.querySelector(`#editor-row-${{idx}} .year-number-input`);
+                            const duplicate = !isNaN(newNumber) && positions.some((p, i) => i !== idx && p.number === newNumber);
+                            if (isNaN(newNumber) || duplicate) {{
+                                if (inputEl) {{
+                                    inputEl.value = positions[idx].number;
+                                    inputEl.style.borderColor = '#f87171';
+                                    setTimeout(() => {{ inputEl.style.borderColor = ''; }}, 1200);
+                                }}
+                                return;
+                            }}
+                            positions[idx].number = newNumber;
+                            renderSVG();
+                            saveToServer();
+                        }}
+
                         function updateGZCoord(idx, val) {{
                             gestureZone[idx] = parseInt(val) || 0;
                             renderSVG();
@@ -1287,6 +1478,48 @@ class DetectionApp:
                                 gestureZone[2] = gestureZone[0] + parsed;
                             }} else {{
                                 gestureZone[3] = gestureZone[1] + parsed;
+                            }}
+                            renderSVG();
+                            renderEditorList();
+                            saveToServer();
+                        }}
+
+                        function addYear() {{
+                            const maxNumber = positions.length > 0 ? Math.max(...positions.map(p => p.number)) : 2010;
+                            positions.push({{
+                                number: maxNumber + 1,
+                                center: [1280, 720],
+                                radius: 50
+                            }});
+                            selectedIndex = positions.length - 1;
+                            renderSVG();
+                            renderEditorList();
+                            saveToServer();
+                            highlightRow(selectedIndex);
+                        }}
+
+                        function deleteYear(idx) {{
+                            pendingDeleteIndex = idx;
+                            const numberEl = document.getElementById('confirm-year-number');
+                            if (numberEl) numberEl.textContent = positions[idx] ? positions[idx].number : '';
+                            document.getElementById('delete-confirm-overlay').style.display = 'flex';
+                        }}
+
+                        function cancelDeleteYear() {{
+                            pendingDeleteIndex = -1;
+                            document.getElementById('delete-confirm-overlay').style.display = 'none';
+                        }}
+
+                        function confirmDeleteYear() {{
+                            const idx = pendingDeleteIndex;
+                            document.getElementById('delete-confirm-overlay').style.display = 'none';
+                            pendingDeleteIndex = -1;
+                            if (idx < 0 || idx >= positions.length) return;
+                            positions.splice(idx, 1);
+                            if (selectedIndex === idx) {{
+                                selectedIndex = -1;
+                            }} else if (selectedIndex > idx) {{
+                                selectedIndex -= 1;
                             }}
                             renderSVG();
                             renderEditorList();
