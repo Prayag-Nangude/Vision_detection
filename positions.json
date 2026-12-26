@@ -63,6 +63,14 @@
         385
       ],
       "radius": 83
+    },
+    {
+      "number": 2030,
+      "center": [
+        1280,
+        720
+      ],
+      "radius": 50
     }
   ],
   "gesture_zone": [
